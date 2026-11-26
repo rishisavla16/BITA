@@ -8,7 +8,7 @@ BITA is a Flask web application for inspecting untrusted URLs inside a **remote,
 
 ## Changelog — Major Architecture & UI Changes
 
-### 🔄 Screenshot Engine: Playwright/Chromium → Browserless.io REST API
+### Screenshot Engine: Playwright/Chromium → Browserless.io REST API
 
 **What changed:**  
 The original implementation launched a local Playwright-controlled Chromium binary on the server to capture screenshots and collect page signals. This was replaced with a remote [Browserless.io](https://browserless.io) headless browser service called via REST API.
@@ -28,7 +28,7 @@ BROWSERLESS_API_KEY=<your key>
 
 ---
 
-### 📡 API Architecture: Async Polling → Synchronous Single Request
+### API Architecture: Async Polling → Synchronous Single Request
 
 **What changed:**  
 The original architecture split analysis into three separate routes:
@@ -45,7 +45,7 @@ This was replaced with a single **synchronous** route: `POST /analyze`.
 
 ---
 
-### 🎨 UI/UX Revamp: Coloured Theme → Black & White with Day/Night Toggle
+### UI/UX Revamp: Coloured Theme → Black & White with Day/Night Toggle
 
 **What changed:**  
 The original UI used mixed greens, blues, and accent colours throughout. This was completely replaced with a strict **black-and-white** design system using CSS custom properties (`--var`).
@@ -75,7 +75,7 @@ Cleaner UX. Showing both `☀ / ☾` simultaneously was ambiguous about the curr
 
 ---
 
-### 📊 Progress Stepper (replaces old Spinner)
+### Progress Stepper (replaces old Spinner)
 
 **What changed:**  
 The old single spinner with a rotating text label was replaced with a **4-step visual progress stepper** that appears while analysis runs:
@@ -98,7 +98,7 @@ Vercel serverless functions don't support Server-Sent Events or WebSocket stream
 
 ---
 
-### 🧭 Site Structure: Single Page → Multi-page with Separate Routes
+### Site Structure: Single Page → Multi-page with Separate Routes
 
 **What changed:**  
 Added three new pages accessible via their own Flask routes and URL paths:
@@ -114,17 +114,9 @@ The disclaimer was previously embedded inline on the main analysis page. Moving 
 
 ---
 
-### 🗂 Navbar & Footer Layout
 
-**What changed:**
-- A fixed **navbar** was added at the top of every page containing the BITA logo (links to `/`) on the left, and FAQ link + theme toggle on the right.
-- A **sticky footer** was added to every page showing: `FAQ · Privacy Policy · Terms of Use` links and the credits line.
-- Both the navbar content and the main page body are constrained to `min(1000px, 92vw)` — they align on the same horizontal column so the nav never appears wider than the content.
-- The layout uses a `page-wrapper` flex column with `min-height: 100vh` so the footer is always pinned to the bottom even on short pages, with no scroll overflow.
 
----
-
-### 🚫 NSFW Content Blocking
+### NSFW Content Blocking
 
 **What changed:**  
 Added a post-sandbox content filter in `app.py` that checks both the **final redirected URL** and the **page title** returned by the sandbox against a keyword blocklist of known adult content domains and terms.
@@ -136,7 +128,7 @@ The check happens **after** the sandbox runs but **before** the screenshot or an
 
 ---
 
-### 🚫 Auto-scroll Removed
+### Auto-scroll Removed
 
 **What changed:**  
 When results finished loading, the original code called `resultPanel.scrollIntoView({ behavior: "smooth", block: "start" })`, which aggressively scrolled the page so the results panel hit the top of the viewport — hiding the navbar and input area.
@@ -206,7 +198,7 @@ Runtime Python dependencies (`requirements.txt`):
 
 | Variable | Required | Description |
 |---|---|---|
-| `BROWSERLESS_API_KEY` | ✅ Yes | API key for Browserless.io |
+| `BROWSERLESS_API_KEY` | Yes | API key for Browserless.io |
 | `SAFE_URL_SOURCE_FILE` | No | Path to safe-domain source list |
 | `SAFE_URL_BLOOM_FILE` | No | Path to generated Bloom filter cache |
 | `SAFE_URL_META_FILE` | No | Path to Bloom filter metadata |
