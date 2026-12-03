@@ -1,54 +1,119 @@
+import json
 import os
 import re
-import base64
-import requests as http_requests
-from typing import Any, Dict, List
+import urllib.parse
+from typing import Any, Dict
 
-from playwright.sync_api import Error as PlaywrightError
-from playwright.sync_api import TimeoutError as PlaywrightTimeoutError
-from playwright.sync_api import sync_playwright
+import requests as http_requests
 
 
 class SandboxAnalysisError(Exception):
     pass
 
 
-def _collect_main_frame_redirects(url_chain: List[str], new_url: str) -> None:
-    if not new_url:
-        return
-    if not url_chain or url_chain[-1] != new_url:
-        url_chain.append(new_url)
+DEFAULT_BROWSERLESS_BASE_URL = "https://production-sfo.browserless.io"
+DEFAULT_BROWSERLESS_TOKEN = "2VMYsMrwkslXaUT5e2a1daa283e833939394b0060811d02e0"
+
+_BROWSERLESS_FUNCTION_CODE = """
+export default async ({ page, context }) => {
+  await page.setViewport({ width: 1440, height: 900 });
+  page.setDefaultTimeout(context.timeoutMs);
+
+  const redirectChain = [];
+  const pushUrl = (u) => {
+    if (u && (!redirectChain.length || redirectChain[redirectChain.length - 1] !== u)) {
+      redirectChain.push(u);
+    }
+  };
+
+  page.on("framenavigated", (frame) => {
+    if (frame === page.mainFrame()) {
+      pushUrl(frame.url());
+    }
+  });
+
+  const response = await page.goto(context.url, {
+    waitUntil: "domcontentloaded",
+    timeout: context.timeoutMs,
+  });
+
+  await page.waitForNetworkIdle({ timeout: 6000 }).catch(() => {});
+  await new Promise((r) => setTimeout(r, 800));
+  pushUrl(page.url());
+
+  const finalUrl = page.url();
+  let title = "(No title)";
+  try {
+    title = (await page.title()) || "(No title)";
+  } catch (e) {
+    title = "(No title)";
+  }
+
+  const pageMetrics = await page.evaluate(() => {
+    const forms = Array.from(document.querySelectorAll("form"));
+    const scripts = Array.from(document.querySelectorAll("script[src]"));
+    const externalScripts = scripts.filter((s) => {
+      const src = s.getAttribute("src") || "";
+      return src.startsWith("http://") || src.startsWith("https://") || src.startsWith("//");
+    }).length;
+    const passwordInputs = document.querySelectorAll('input[type="password"]').length;
+    const emailInputs = document.querySelectorAll('input[type="email"]').length;
+    const authHints = forms.filter((form) => {
+      const blob = `${form.getAttribute("id") || ""} ${form.getAttribute("name") || ""} ${form.getAttribute("action") || ""} ${form.innerText || ""}`.toLowerCase();
+      return /login|log in|signin|sign in|verify|account|password/.test(blob);
+    }).length;
+    const text = (document.body?.innerText || "").slice(0, 50000);
+    return {
+      form_count: forms.length,
+      password_input_count: passwordInputs,
+      email_input_count: emailInputs,
+      form_auth_hint_count: authHints,
+      external_script_count: externalScripts,
+      text_excerpt: text,
+    };
+  });
+
+  let screenshotB64 = "";
+  try {
+    screenshotB64 = await page.screenshot({
+      fullPage: true,
+      type: "png",
+      encoding: "base64",
+    });
+  } catch (e) {
+    screenshotB64 = await page
+      .screenshot({
+        fullPage: false,
+        type: "png",
+        encoding: "base64",
+      })
+      .catch(() => "");
+  }
+
+  return {
+    final_url: finalUrl,
+    title,
+    status_code: response ? response.status() : null,
+    redirect_chain: redirectChain,
+    page_metrics: pageMetrics,
+    screenshot_b64: screenshotB64 || "",
+  };
+};
+""".strip()
 
 
-def _browserless_screenshot(final_url: str, token: str, timeout_ms: int) -> str:
-    """
-    Use Browserless REST API to take a reliable full-page screenshot.
-    Returns a Base64 data URI string.
-    This is separate from the Playwright CDP session because full_page=True
-    is broken over CDP connections (only captures left half).
-    """
-    try:
-        resp = http_requests.post(
-            f"https://production-sfo.browserless.io/screenshot?token={token}",
-            json={
-                "url": final_url,
-                "options": {
-                    "fullPage": True,
-                    "type": "png",
-                },
-                "gotoOptions": {
-                    "waitUntil": "networkidle2",
-                    "timeout": timeout_ms,
-                },
-                "waitForTimeout": 1500,
-            },
-            timeout=timeout_ms / 1000 + 10,
-        )
-        if resp.status_code == 200 and resp.content:
-            return "data:image/png;base64," + base64.b64encode(resp.content).decode("utf-8")
-    except Exception:
-        pass
-    return ""
+def _get_browserless_config() -> tuple[str, str]:
+    base_url = (
+        os.environ.get("BROWSERLESS_BASE_URL") or DEFAULT_BROWSERLESS_BASE_URL
+    ).rstrip("/")
+    token = (
+        os.environ.get("BROWSERLESS_TOKEN")
+        or os.environ.get("BROWSERLESS_API_KEY")
+        or DEFAULT_BROWSERLESS_TOKEN
+    ).strip()
+    if not token:
+        raise SandboxAnalysisError("Browserless API token is not configured.")
+    return base_url, token
 
 
 def run_in_sandbox(
@@ -56,118 +121,66 @@ def run_in_sandbox(
     timeout_ms: int = 30000,
 ) -> Dict[str, Any]:
     """
-    Security model:
-    - Treat URL as hostile input.
-    - Render only in server-side isolated browser via Browserless.io.
-    - Return only controlled artifacts (Base64 screenshot + metadata + derived metrics).
-
-    Screenshot strategy:
-    - Playwright CDP handles all analysis (forms, redirects, JS metrics).
-    - Browserless REST API handles the full-page screenshot (CDP full_page=True is broken).
+    Execute an untrusted URL inside Browserless.io's remote isolated browser
+    over pure HTTPS REST API (/function), without any local Playwright/Node
+    driver or Chromium binary.
     """
-    redirect_chain: List[str] = []
-    browserless_token = os.environ.get(
-        "BROWSERLESS_TOKEN",
-        "2VMYsMrwkslXaUT5e2a1daa283e833939394b0060811d02e0"
-    )
+    base_url, token = _get_browserless_config()
+    launch_param = urllib.parse.quote(json.dumps({"acceptInsecureCerts": True}))
+    endpoint = f"{base_url}/function?token={urllib.parse.quote(token)}&launch={launch_param}"
 
     try:
-        with sync_playwright() as p:
-            browser = p.chromium.connect_over_cdp(
-                f"wss://production-sfo.browserless.io?token={browserless_token}"
-            )
-
-            context = browser.new_context(
-                accept_downloads=False,
-                java_script_enabled=True,
-                ignore_https_errors=True,
-                viewport={"width": 1440, "height": 900},
-            )
-
-            page = context.new_page()
-            page.set_default_timeout(timeout_ms)
-
-            def on_frame_navigated(frame):
-                if frame == page.main_frame:
-                    _collect_main_frame_redirects(redirect_chain, frame.url)
-
-            page.on("framenavigated", on_frame_navigated)
-
-            response = page.goto(target_url, wait_until="domcontentloaded", timeout=timeout_ms)
-
-            # Wait for redirects and post-load navigations to settle
-            try:
-                page.wait_for_load_state("networkidle", timeout=6000)
-            except Exception:
-                pass
-
-            page.wait_for_timeout(800)
-            _collect_main_frame_redirects(redirect_chain, page.url)
-
-            # Use the fully-settled URL for the screenshot (after all redirects)
-            final_url = page.url
-
-            try:
-                title = page.title() or "(No title)"
-            except Exception:
-                title = "(No title)"
-
-            page_metrics = page.evaluate(
-                """
-                () => {
-                    const forms = Array.from(document.querySelectorAll('form'));
-                    const scripts = Array.from(document.querySelectorAll('script[src]'));
-                    const externalScripts = scripts.filter((s) => {
-                        const src = s.getAttribute('src') || '';
-                        return src.startsWith('http://') || src.startsWith('https://') || src.startsWith('//');
-                    }).length;
-                    const passwordInputs = document.querySelectorAll('input[type="password"]').length;
-                    const emailInputs = document.querySelectorAll('input[type="email"]').length;
-                    const authHints = forms.filter((form) => {
-                        const blob = `${form.getAttribute('id') || ''} ${form.getAttribute('name') || ''} ${form.getAttribute('action') || ''} ${form.innerText || ''}`.toLowerCase();
-                        return /login|log in|signin|sign in|verify|account|password/.test(blob);
-                    }).length;
-                    const text = (document.body?.innerText || '').slice(0, 50000);
-                    return {
-                        form_count: forms.length,
-                        password_input_count: passwordInputs,
-                        email_input_count: emailInputs,
-                        form_auth_hint_count: authHints,
-                        external_script_count: externalScripts,
-                        text_excerpt: text,
-                    };
-                }
-                """
-            )
-
-            status_code = response.status if response else None
-
-            context.close()
-            browser.close()
-
-        # Take the full-page screenshot via Browserless REST API (after CDP session closes).
-        # Uses the final settled URL (post-redirect) for accuracy.
-        screenshot_b64 = _browserless_screenshot(final_url, browserless_token, timeout_ms)
-
-        return {
-            "final_url": final_url,
-            "title": title,
-            "status_code": status_code,
-            "screenshot_path": screenshot_b64,
-            "redirect_chain": redirect_chain,
-            "redirect_count": max(0, len(redirect_chain) - 1),
-            "form_count": int(page_metrics.get("form_count", 0)),
-            "password_input_count": int(page_metrics.get("password_input_count", 0)),
-            "email_input_count": int(page_metrics.get("email_input_count", 0)),
-            "form_auth_hint_count": int(page_metrics.get("form_auth_hint_count", 0)),
-            "external_script_count": int(page_metrics.get("external_script_count", 0)),
-            "text_excerpt": str(page_metrics.get("text_excerpt", "")),
-        }
-
-    except PlaywrightTimeoutError:
+        resp = http_requests.post(
+            endpoint,
+            json={
+                "code": _BROWSERLESS_FUNCTION_CODE,
+                "context": {
+                    "url": target_url,
+                    "timeoutMs": timeout_ms,
+                },
+            },
+            timeout=(timeout_ms / 1000.0) + 15.0,
+        )
+    except http_requests.Timeout:
         raise SandboxAnalysisError("Timed out while loading the URL in the isolated browser.")
-    except PlaywrightError as exc:
-        message = re.sub(r"\s+", " ", str(exc)).strip()
-        raise SandboxAnalysisError(f"Playwright sandbox error: {message[:300]}")
-    except Exception as exc:
-        raise SandboxAnalysisError(f"Unexpected sandbox failure: {str(exc)[:200]}")
+    except http_requests.RequestException as exc:
+        message = re.sub(r"token=[^&\s]+", "token=***", str(exc))
+        message = re.sub(r"\s+", " ", message).strip()
+        raise SandboxAnalysisError(f"Browserless connection error: {message[:250]}")
+
+    if resp.status_code != 200:
+        err_detail = ""
+        try:
+            err_json = resp.json()
+            err_detail = str(err_json.get("error") or err_json.get("message") or resp.text)
+        except Exception:
+            err_detail = resp.text or f"HTTP {resp.status_code}"
+        err_detail = re.sub(r"\s+", " ", err_detail).strip()
+        if "timeout" in err_detail.lower() or "timed out" in err_detail.lower():
+            raise SandboxAnalysisError("Timed out while loading the URL in the isolated browser.")
+        raise SandboxAnalysisError(f"Browserless sandbox error ({resp.status_code}): {err_detail[:250]}")
+
+    try:
+        payload = resp.json()
+    except ValueError as exc:
+        raise SandboxAnalysisError(f"Invalid response from isolated browser: {str(exc)[:150]}")
+
+    redirect_chain = payload.get("redirect_chain") or []
+    page_metrics = payload.get("page_metrics") or {}
+    screenshot_b64 = payload.get("screenshot_b64") or ""
+    screenshot_uri = f"data:image/png;base64,{screenshot_b64}" if screenshot_b64 else ""
+
+    return {
+        "final_url": payload.get("final_url") or target_url,
+        "title": payload.get("title") or "(No title)",
+        "status_code": payload.get("status_code"),
+        "screenshot_path": screenshot_uri,
+        "redirect_chain": redirect_chain,
+        "redirect_count": max(0, len(redirect_chain) - 1),
+        "form_count": int(page_metrics.get("form_count", 0)),
+        "password_input_count": int(page_metrics.get("password_input_count", 0)),
+        "email_input_count": int(page_metrics.get("email_input_count", 0)),
+        "form_auth_hint_count": int(page_metrics.get("form_auth_hint_count", 0)),
+        "external_script_count": int(page_metrics.get("external_script_count", 0)),
+        "text_excerpt": str(page_metrics.get("text_excerpt", "")),
+    }
