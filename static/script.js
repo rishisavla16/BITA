@@ -1,7 +1,7 @@
 const form = document.getElementById("analyzeForm");
 const urlInput = document.getElementById("urlInput");
 const analyzeBtn = document.getElementById("analyzeBtn");
-const loading = document.getElementById("progressStepper"); // Used for legacy references
+const loading = document.getElementById("progressStepper");
 const progressStepper = document.getElementById("progressStepper");
 const steps = [
   document.getElementById("step1"),
@@ -37,10 +37,10 @@ const screenshotPanel = document.getElementById("screenshotPanel");
 
 const themeToggleBtn = document.getElementById("themeToggleBtn");
 
-// ─── Theme Management ─────────────────────────────────────────────────────────
+
 function updateThemeIcon(theme) {
   if (themeToggleBtn) {
-    // If it is dark, show Sun to switch to light. If light, show Moon to switch to dark.
+
     themeToggleBtn.textContent = theme === "dark" ? "☀" : "☾";
   }
 }
@@ -65,16 +65,16 @@ if (themeToggleBtn) {
 
 initTheme();
 
-// ─── FAQ Accordion ────────────────────────────────────────────────────────────
+
 const faqQuestions = document.querySelectorAll('.faq-question');
 faqQuestions.forEach(btn => {
   btn.addEventListener('click', () => {
     const faqItem = btn.parentElement;
     const answer = btn.nextElementSibling;
-    
-    // Toggle active state
+
+
     faqItem.classList.toggle('active');
-    
+
     if (faqItem.classList.contains('active')) {
       answer.style.maxHeight = answer.scrollHeight + "px";
     } else {
@@ -83,12 +83,12 @@ faqQuestions.forEach(btn => {
   });
 });
 
-// Tracks current report data for PDF / copy actions.
+
 let _currentReportData = null;
-// Tracks whether the user cancelled a running job.
+
 let _cancelled = false;
 
-// ─── Paste button ────────────────────────────────────────────────────────────
+
 if (pasteBtn) {
   pasteBtn.addEventListener("click", async () => {
     try {
@@ -98,12 +98,12 @@ if (pasteBtn) {
         urlInput.focus();
       }
     } catch {
-      // Clipboard access denied — silently ignore.
+
     }
   });
 }
 
-// ─── Cancel button ───────────────────────────────────────────────────────────
+
 if (cancelBtn) {
   cancelBtn.addEventListener("click", () => {
     _cancelled = true;
@@ -111,7 +111,7 @@ if (cancelBtn) {
   });
 }
 
-// ─── Clear button ─────────────────────────────────────────────────────────────
+
 if (clearBtn) {
   clearBtn.addEventListener("click", () => {
     clearError();
@@ -126,7 +126,7 @@ if (clearBtn) {
   });
 }
 
-// ─── Download PDF button ─────────────────────────────────────────────────────
+
 if (downloadPdfBtn) {
   downloadPdfBtn.addEventListener("click", () => {
     if (!_currentReportData) return;
@@ -134,7 +134,7 @@ if (downloadPdfBtn) {
   });
 }
 
-// ─── Copy report button ───────────────────────────────────────────────────────
+
 if (copyReportBtn) {
   copyReportBtn.addEventListener("click", async () => {
     if (!_currentReportData) return;
@@ -154,7 +154,7 @@ if (copyReportBtn) {
   });
 }
 
-// ─── Helpers ─────────────────────────────────────────────────────────────────
+
 function hasElement(node) {
   return Boolean(node);
 }
@@ -235,18 +235,18 @@ function resetLivePanel() {
   if (hasElement(liveShot)) liveShot.removeAttribute("src");
 }
 
-// ─── Rendering ───────────────────────────────────────────────────────────────
+
 function verdictTone(verdict) {
-  // Tier 1 — safe (green)
+
   if (["Trusted", "Clean", "Very Low Risk", "Low Risk"].includes(verdict)) return "safe";
-  // Tier 2 — low (blue)
+
   if (["Guarded", "Moderate", "Elevated"].includes(verdict)) return "low";
-  // Tier 3 — suspicious (yellow)
+
   if (["Suspicious", "Concerning", "Harmful"].includes(verdict)) return "suspicious";
-  // Tier 4 — elevated (orange)
+
   if (["High Risk", "Very High Risk", "Dangerous"].includes(verdict)) return "elevated";
-  // Tier 5 — risky (red)
-  return "risky"; // Critical, Malicious
+
+  return "risky";
 }
 
 function renderVerdict(verdict) {
@@ -279,11 +279,11 @@ function normalizePercent(value) {
 }
 
 function riskToneFromScore(score) {
-  if (score <= 20) return "safe";       // Clean → Low Risk
-  if (score <= 41) return "low";        // Guarded → Elevated
-  if (score <= 62) return "suspicious"; // Suspicious → Harmful
-  if (score <= 83) return "elevated";   // High Risk → Dangerous
-  return "risky";                       // Critical → Malicious
+  if (score <= 20) return "safe";
+  if (score <= 41) return "low";
+  if (score <= 62) return "suspicious";
+  if (score <= 83) return "elevated";
+  return "risky";
 }
 
 function renderRiskMeter(score) {
@@ -417,7 +417,7 @@ function renderFinalResult(data) {
 
   if (hasElement(livePanel)) livePanel.classList.add("hidden");
 
-  // screenshot_path is now a Base64 data URI — set it directly.
+
   if (hasElement(shot) && data.screenshot_path) {
     shot.src = data.screenshot_path;
   }
@@ -427,7 +427,7 @@ function renderFinalResult(data) {
   showClearBtn(true);
 }
 
-// ─── Report text builder (for copy / PDF) ────────────────────────────────────
+
 function buildReportText(data) {
   const signals = data.signals || {};
   const score = normalizePercent(data.risk_score);
@@ -525,7 +525,7 @@ function buildReportText(data) {
   ].join("\n");
 }
 
-// ─── PDF generation (no external library — uses browser print) ───────────────
+
 function downloadReportAsPdf(data) {
   const signals = data.signals || {};
   const score = normalizePercent(data.risk_score);
